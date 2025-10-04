@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
+import 'package:flutter/services.dart';
 
 // start with an empty list so tests or environments without calling `main()`
 // don't throw a LateInitializationError. `main()` will populate this when the
@@ -22,6 +23,16 @@ class CameraApp extends StatefulWidget {
 class _CameraAppState extends State<CameraApp> {
   CameraController? _controller;
   int _currentCameraIndex = 0;
+  static const MethodChannel _batteryChannel = MethodChannel('com.example.camera_app/battery');
+
+  Future<int?> _getBatteryLevel() async {
+    try {
+      final int level = await _batteryChannel.invokeMethod('getBatteryLevel');
+      return level;
+    } on PlatformException {
+      return null;
+    }
+  }
 
   @override
   void initState() {
@@ -31,29 +42,15 @@ class _CameraAppState extends State<CameraApp> {
       setUpCam(0);
     }
   }
-
+  String currentBattery = "None";
   Future<void> setUpCam(int index) async {
     if (index < 0 || index >= _cameras.length) return;
-
-    // dispose previous controller if any
-    try {
-      await _controller?.dispose();
-    } catch (e) {
-      // ignore disposal errors
-    }
-
+    await _controller?.dispose();
     _currentCameraIndex = index;
     _controller = CameraController(_cameras[index], ResolutionPreset.high);
 
-    try {
-      await _controller!.initialize();
-      if (mounted) setState(() {});
-    } on CameraException catch (e) {
-      // handle camera errors - for now log and show a simple message
-      // in a real app you might want to show a dialog or retry
-      // ignore: avoid_print
-      print('Camera error: ${e.code} ${e.description}');
-    }
+    await _controller!.initialize();
+    if (mounted) setState(() {});
   }
 
   @override
@@ -73,12 +70,10 @@ class _CameraAppState extends State<CameraApp> {
                 flex: 5,
                 child: Builder(
                   builder: (context) {
-                    if (_controller == null || !_controller!.value.isInitialized) {
-                      // show a loader while the camera is initializing
+                    if (_controller == null ||
+                        !_controller!.value.isInitialized) {
                       return const Center(child: CircularProgressIndicator());
                     }
-
-                    // directly return the CameraPreview (do not nest MaterialApp)
                     return CameraPreview(_controller!);
                   },
                 ),
@@ -89,27 +84,56 @@ class _CameraAppState extends State<CameraApp> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Expanded(child: SizedBox()),
+                      Expanded(
+                        child: Column(
+                          children: [
+                            Text("Battery :$currentBattery%"),
+                            IconButton(
+                              onPressed: () async {
+                                int? level = await _getBatteryLevel();
+                                setState(() {
+                                  if(level == null) {
+                                    currentBattery = "Null";
+                                  } else {
+                                    currentBattery = level.toString();
+                                  }
+                                });
+                              },
+                              icon: const Icon(Icons.battery_full),
+                            ),
+                          ],
+                        ),
+                      ),
                       Expanded(
                         child: IconButton(
                           onPressed: () async {
-                            // TODO: implement photo capture
-                            // Example placeholder: ensure controller initialized
                             if (_controller != null && _controller!.value.isInitialized) {
-                              // implement taking picture here
+                              final XFile image = await _controller!.takePicture();
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Picture saved to ${image.path}')),
+                              );
                             }
                           },
-                          icon: const Icon(Icons.camera, color: Colors.red, size: 50),
+                          icon: const Icon(
+                            Icons.camera,
+                            color: Colors.red,
+                            size: 50,
+                          ),
                         ),
                       ),
                       Expanded(
                         child: IconButton(
                           onPressed: () {
                             if (_cameras.length <= 1) return;
-                            final next = (_currentCameraIndex + 1) % _cameras.length;
+                            final next =
+                                (_currentCameraIndex + 1) % _cameras.length;
                             setUpCam(next);
                           },
-                          icon: const Icon(Icons.switch_camera_outlined, size: 50),
+                          icon: const Icon(
+                            Icons.switch_camera_outlined,
+                            size: 50,
+                          ),
                         ),
                       ),
                     ],
